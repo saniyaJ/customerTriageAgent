@@ -4,3 +4,5 @@ langchain-openai==1.8.5
 pydantic==2.14.1
 python-dotenv==1.2.4
 numpy==2.5.4
+fastapi==0.168.1
+uvicorn==0.57.0
