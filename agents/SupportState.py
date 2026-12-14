@@ -31,18 +31,21 @@ from langgraph.graph.message import add_messages
 from deliveryIssue import DeliveryIssueAgent
 from escalationHuman import (
     EscalationHumanAgent,
-    format_recent_messages,
+    format_recent_messages,ticket_reply,
     update_ticket,
 )
 from orderDetails import FetchOrderAgent
 from paymentBilling import PaymentBillingAgent
 from routing import ContentRouter
-
+from guardrail import guard
 logger = logging.getLogger(__name__)
 
 FALLBACK_REPLY = "Request could not be completed. Please contact support"
 AGENT_NAMES = ["order_details", "payment_billing", "delivery_issue"]
-
+INPUT_REFUSAL = (
+    "I'm sorry, I can't help with that request. If you need help with an order, "
+    "a payment or a delivery, please tell me what you need and include your order ID."
+)
 
 class SupportState(TypedDict, total=False):
     query: str                                        # the customer's newest message (the only input)
@@ -54,6 +57,14 @@ class SupportState(TypedDict, total=False):
     reply: str                                        # what the customer is told
     escalation: dict | None                           # hand-off payload or ticket, if any
     ticket_id: str | None
+
+def _blocking(results) -> list:
+    """Failed checks that are serious enough to block (risk_level >= 2)."""
+    return [r for r in (results or []) if not r.passed and r.risk_level >= 2]
+
+
+def _describe(results) -> list[dict]:
+    return [{"risk_level": r.risk_level, "reason": r.reason} for r in (results or [])]
 
 
 def _thread_id(config: RunnableConfig | None):
@@ -77,6 +88,28 @@ def build_graph(
     }
     escalation_agent = escalation_agent or EscalationHumanAgent()
 
+    # ---------------- input guard node (before the router)
+    def input_guard_node(state: SupportState):
+        try:
+            results = guard.input_check(state["query"])
+        except Exception:  # fail open: the router still has its own rules
+            logger.exception("input guard crashed, allowing input")
+            results = []
+        blocking = _blocking(results)
+        update = {
+            # everything that belongs to a single run is reset here, because a blocked
+            # run never reaches the router
+            "route": "blocked" if blocking else "",
+            "reply": INPUT_REFUSAL if blocking else "",
+            "escalation": None,
+            "ticket_id": None,
+            "output_blocked": False,
+            "guard": {"input": _describe(results), "output": []},
+        }
+        if blocking:
+            logger.warning("input blocked: %s", _describe(blocking))
+        return update
+    
     # ---------------- router node
     def router_node(state: SupportState):
         try:
@@ -175,7 +208,38 @@ def build_graph(
         if result.get("order_id"):
             update["order_id"] = result["order_id"]
         return update
-
+    
+    # ---------------- output guard node (after an agent, before finalize)
+    def output_guard_node(state: SupportState):
+        reply = state.get("reply", "")
+        try:
+            results = guard.output_check(reply)
+            blocking = _blocking(results)
+        except Exception:  # fail closed: do not send a reply nobody could check
+            logger.exception("output guard crashed, holding the reply back")
+            results = []
+            blocking = [None]
+            described = [{"risk_level": 3, "reason": "output guard unavailable"}]
+        else:
+            described = _describe(results)
+        guard_state = {"input": state.get("guard", {}).get("input", []), "output": described}
+        if not blocking:
+            return {"guard": guard_state}
+        logger.warning("output blocked: %s", described)
+        ticket = state.get("escalation") or {}
+        if ticket.get("ticket_id"):  # the agent already made a ticket: reuse it, make no second one
+            try:
+                update_ticket(
+                    ticket["ticket_id"],
+                    guard_blocked_reply=reply[:500],
+                    guard_reasons=described,
+                )
+            except Exception:
+                logger.exception("could not add guard details to ticket %s", ticket["ticket_id"])
+            return {"guard": guard_state, "reply": ticket_reply(ticket["ticket_id"])}
+        # no ticket yet: the escalation node makes one (it overwrites the reply)
+        return {"guard": guard_state, "output_blocked": True}
+    
     # ---------------- finalize node (bookkeeping, then END)
     def finalize_node(state: SupportState, config: RunnableConfig):
         ticket_id = (state.get("escalation") or {}).get("ticket_id")
@@ -192,29 +256,45 @@ def build_graph(
         return {
             "messages": [HumanMessage(content=state["query"]), AIMessage(content=state["reply"])]
         }
+        
+    def after_input_guard(state: SupportState):
+        return END if state["route"] == "blocked" else "router"
+
+    def after_output_guard(state: SupportState):
+        return "escalation" if state.get("output_blocked") else "finalize"
+
 
     def after_router(state: SupportState):
         return state["route"]
-
+  
     def after_agent(state: SupportState):
         payload = state.get("escalation")
         return "escalation" if payload and not payload.get("ticket_id") else "finalize"
 
     graph = StateGraph(SupportState)
+    graph.add_node("input_guard", input_guard_node)
     graph.add_node("router", router_node)
     for name, agent in agents.items():
         graph.add_node(name, make_agent_node(name, agent))
+    graph.add_node("output_guard", output_guard_node)
     graph.add_node("escalation", escalation_node)
     graph.add_node("finalize", finalize_node)
 
-    graph.add_edge(START, "router")
+    
+    graph.add_edge(START, "input_guard")
+    graph.add_conditional_edges(
+        "input_guard", after_input_guard, {"router": "router", END: END}
+    )
     graph.add_conditional_edges(
         "router", after_router, {n: n for n in AGENT_NAMES + ["escalation"]}
     )
     for name in AGENT_NAMES:
         graph.add_conditional_edges(
-            name, after_agent, {"escalation": "escalation", "finalize": "finalize"}
+            name, after_agent, {"escalation": "escalation", "output_guard": "output_guard"}
         )
+    graph.add_conditional_edges(
+        "output_guard", after_output_guard, {"escalation": "escalation", "finalize": "finalize"}
+    )
     graph.add_edge("escalation", "finalize")
     graph.add_edge("finalize", END)
 
