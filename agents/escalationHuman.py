@@ -3,7 +3,7 @@ Escalation
 ------------------
 Everything that goes to a human ends up here as a ticket.
 
-  create_ticket()          builds a dummy ticket, appends it to data/tickets.json
+  create_ticket()          builds a ticket, appends it to data/tickets.json
                            and returns it (the ticket id is TKT-10001, TKT-10002 ...)
   update_ticket()          adds or changes fields of a stored ticket
   ticket_reply()           the safe message the customer gets (ticket id, no promises)
@@ -98,7 +98,7 @@ def create_ticket(
     recent_messages: list | None = None,
     details: dict | None = None,
 ) -> dict:
-    """DUMMY: build a ticket, append it to tickets.json and return it."""
+    """Build a ticket, append it to tickets.json and return it."""
     tickets = _load_tickets()
     ticket = {
         "ticket_id": _next_ticket_id(tickets),
