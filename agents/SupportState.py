@@ -235,6 +235,13 @@ class SupportSystem:
 
     def ask(self, message: str, thread_id: str = "default") -> str:
         return self.run(message, thread_id)["reply"]
+    
+    def history(self, thread_id: str) -> list[BaseMessage]:
+        """Finished turns of one conversation (customer text and replies). Empty if unknown."""
+        snapshot = self.graph.get_state({"configurable": {"thread_id": thread_id}})
+        return list((snapshot.values or {}).get("messages", []))
+
+
 
 
 if __name__ == "__main__":
