@@ -165,18 +165,20 @@ A `thread_id` identifies one customer conversation. Different threads are fully 
 
 ---
 
-## API
+## Guardrails
+To make agentic system safe have built guardrails for both input and output validations.
+Haiku 4.5 is used for LLM as judge to detect if input or output are in context and there is no malcicious attacks
 
-`api.py` (FastAPI) puts two endpoints in front of the system. Interactive docs are at `/docs`.
-
-| Endpoint | Request | Response |
+| Layers | What it Catches | Method |
 |---|---|---|
-| `POST /chat` | `message` (required, 1 to 2000 characters), `thread_id` (optional; letters, digits, `_`, `-`, up to 64) | `reply`, `thread_id`, `ticket_id` (when escalated), `route` |
-| `GET /chat/{thread_id}` | none | `messages`: a list of `{role: "customer" or "agent", text}`; 404 if the thread is unknown |
+| `Regex patterns` | Known injection phrases ("ignore previous instructions") | Programmable method |
+| `PII scan` | Detect and mask PII information |  Programmable method |
+| `LLM screen (Haiku)` |Novel attacks, subtle manipulation, harmful intent | LLM as judge method |
+| `Out of Context` | Input is not out of context |  LLM as judge method |
+| `Output content check` | Policy violations, leaked internals |  LLM as judge method |
 
-If `thread_id` is left out, the server creates one and returns it; the frontend sends it back with every later message. Unexpected failures return a generic 500; details go only to the server log.
-
----
+Since this code is self written, although Nemo guardrails can be also used to add more defense mechanism methods.
+Subsitute code for nemo guardrails is also addded, which can be switched in supportstate.py by just calling method input_check and output_check. 
 
 ## Project layout and data files
 
