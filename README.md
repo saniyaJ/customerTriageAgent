@@ -201,6 +201,4 @@ agents/
 
 
 ## Future work
-
-- **Adding guardrails** Automated and deterministic guardrails are added to make ai agent more safe.
 - **Observaility layer** Langfuse will be used to add observability tracking routing behaviour, tool calling , token cost , agent accuracy and building evaluation framework to rate ai agent performance.
