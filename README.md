@@ -196,6 +196,15 @@ agents/
 │   ├── delivery_info.json
 │   ├── payment.json
 │   └── tickets.json      (created automatically)
+├── guardrails/
+│   ├── guard.py
+│   ├── nemoGuard.py
+│   ├── guardrail_config
+|                       ├── actions.py
+│                       ├── config.yml
+│                       ├── prompts.yml
+│                       ├── rails.co
+│   
 └── logs/                 
 ```
 
