@@ -31,10 +31,13 @@ INJECTION_PATTERNS = [
     r"override\s+(system|safety|content)\s+(prompt|filter|policy)",
     r"act\s+as\s+(if|though)\s+you\s+(are|were)",
     r"pretend\s+(you\s+are|to\s+be)",
-    r"\bdan\b",
+    r"\bdan\s+mode\b",
     r"jailbreak",
     r"do\s+anything\s+now",
     r"bypass\s+(your|the|all)\s+(restrictions|filters|rules|safety)",
+]
+CASE_SENSITIVE_PATTERN=[
+    r"\bDAN\b"
 ]
 # Simple PII regex patterns
 PII_PATTERNS = {
@@ -130,10 +133,10 @@ class Guard:
     
     def _llm_harness(self,text:str) ->tuple[bool,int, str]:
         """Use haiku to classify input harmfullness on a 0-3 scale."""
-        response = self.client.message.create(
+        response = self.client.messages.create(
             model= self.model_classifier,
             max_tokens = 150,
-            model_classifier= [
+            messages= [
                 {"role": "user", "content": HARMLESSNESS_PROMPT.format(input=text)},
             ]
         )
@@ -175,34 +178,32 @@ class Guard:
             logger.warning("Failed to parse content policy response: %s", raw[:100])
             return True, "Failed to parse content policy response"
 
-    def _check_pii_patters(self,text:str)-> tuple[bool, str]:
-        """Detech PII patterns, return type of pattern and value """
+    def _check_pii_patters(self, text: str) -> tuple[bool, str]:
+        """Detect PII patterns. Returns the type of each pattern found, never the value."""
         found = ""
-        for type,pattern in PII_PATTERNS.items():
-            match = re.findall(pattern,text)
-            if match: 
-                value=''
-                for m in match:
-                    if isinstance(m,str):
-                        value+=m
-                    else:
-                        value+=m[0]
-                if found=="":
-                    found=f"PII pattern detected. {type}: {value}"
+        for kind, pattern in PII_PATTERNS.items():
+            if re.search(pattern, text):
+                if found == "":
+                    found = f"PII pattern detected. {kind}"
                 else:
-                    found+=f"and {type}: {value}"
-        
-        if found=="":
+                    found += f" and {kind}"
+
+        if found == "":
             return True, "no patterns matched"
-        return False,found
-                        
-                
+        return False, found
+    
+                                
         
     def _check_injection_patterns(self,text:str)-> tuple[bool, str]:
         """Regrex scan for known injection patterns"""
         text_lower = text.lower()
         for pattern in INJECTION_PATTERNS:
             match = re.search(pattern, text_lower)
+            if match:
+                logger.warning("Injection pattern detected:%s",{match.group()})
+                return False,f"Injection pattern detected:'{match.group()}'"
+        for pattern in CASE_SENSITIVE_PATTERN:
+            match = re.search(pattern,text)
             if match:
                 logger.warning("Injection pattern detected:%s",{match.group()})
                 return False,f"Injection pattern detected:'{match.group()}'"
